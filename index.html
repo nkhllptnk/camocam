@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="data:,">
+<title>CamoCam: hidden-object camera</title>
+<script src="coi-serviceworker.js"></script><!-- turns on multi-threading where the browser allows it -->
+<style>
+  :root { --red: #ff3b30; --ui: rgba(20,20,20,.72); --txt: #f2f2f2; --accent: #ffd60a; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #000; color: var(--txt);
+               font: 14px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; user-select: none; }
+  #stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+  #view { max-width: 100%; max-height: 100%; }
+  video { display: none; }
+  .bar { position: fixed; left: 0; right: 0; display: flex; align-items: center; justify-content: space-between;
+         padding: 10px 14px; gap: 10px; pointer-events: none; }
+  .bar > * { pointer-events: auto; }
+  #top { top: 0; padding-top: max(10px, env(safe-area-inset-top)); align-items: flex-start; }
+  #info { background: var(--ui); border-radius: 12px; padding: 6px 10px; max-width: 70%; }
+  #status { font-size: 12px; opacity: .9; }
+  #count { font-weight: 700; color: var(--accent); }
+  #rec { display: none; background: var(--red); color: #fff; font-weight: 700; border-radius: 999px; padding: 4px 10px; font-size: 13px; }
+  #bottom { bottom: 0; padding-bottom: max(14px, env(safe-area-inset-bottom)); flex-direction: column; gap: 8px; }
+  .chips { display: flex; gap: 4px; background: var(--ui); border-radius: 999px; padding: 4px; }
+  .chips button { border: 0; background: transparent; color: var(--txt); padding: 7px 14px; border-radius: 999px;
+                  font: 700 12px system-ui, sans-serif; letter-spacing: .04em; cursor: pointer; }
+  .chips button.on { background: var(--accent); color: #000; }
+  .tabs { display: flex; gap: 22px; }
+  .tabs button { border: 0; background: none; color: #fff; opacity: .6; font: 700 13px system-ui, sans-serif;
+                 letter-spacing: .08em; cursor: pointer; padding: 4px 2px; text-shadow: 0 1px 3px #000; }
+  .tabs button.on { opacity: 1; color: var(--accent); }
+  .controls { display: flex; align-items: center; justify-content: space-around; width: 100%; max-width: 460px; }
+  .round { width: 54px; height: 54px; border-radius: 50%; border: 0; background: var(--ui); color: var(--txt);
+           display: grid; place-items: center; cursor: pointer; padding: 0; overflow: hidden; }
+  .round svg { width: 26px; height: 26px; }
+  #thumb { width: 100%; height: 100%; object-fit: cover; display: none; }
+  #shutter { width: 78px; height: 78px; border-radius: 50%; border: 4px solid #fff; background: transparent; cursor: pointer;
+             display: grid; place-items: center; padding: 0; }
+  #shutter span { width: 62px; height: 62px; border-radius: 50%; background: #fff; transition: all .15s; }
+  #shutter.video span { background: var(--red); }
+  #shutter.recording span { width: 30px; height: 30px; border-radius: 6px; background: var(--red); }
+  #flash { position: fixed; inset: 0; background: #fff; opacity: 0; pointer-events: none; transition: opacity .25s; }
+  #panel { position: fixed; right: 12px; top: 60px; width: min(310px, calc(100% - 24px)); background: var(--ui);
+           border-radius: 14px; padding: 12px 14px; display: none; backdrop-filter: blur(8px); max-height: 70vh; overflow: auto; }
+  #panel.show { display: block; }
+  #panel label { display: block; margin: 8px 0 2px; font-size: 12px; }
+  #panel input[type=range], #panel select { width: 100%; }
+  #panel .row { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; }
+  #panel small { display: block; opacity: .7; margin-top: 10px; font-size: 11px; }
+  #loading { position: fixed; inset: 0; display: grid; place-items: center; background: #000; z-index: 10; text-align: center; padding: 24px; }
+  #loading .box { max-width: 380px; }
+  #loading h1 { font-size: 24px; margin: 0 0 6px; }
+  #loading p { opacity: .8; margin: 6px 0; }
+  #progress { width: 100%; height: 6px; background: #333; border-radius: 3px; overflow: hidden; margin-top: 14px; }
+  #progress div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+  #startBtn { margin-top: 16px; padding: 12px 22px; border: 0; border-radius: 999px; background: var(--accent); color: #000;
+              font: 700 15px system-ui, sans-serif; cursor: pointer; display: none; }
+  #fileIn { display: none; }
+  #toast { position: fixed; left: 50%; top: 70px; transform: translateX(-50%); background: var(--ui); padding: 8px 14px;
+           border-radius: 999px; font-size: 13px; opacity: 0; transition: opacity .25s; pointer-events: none; white-space: nowrap; }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div id="loading"><div class="box">
+  <h1>CamoCam</h1>
+  <p>A camera that finds hidden (camouflaged) objects, even in haze or low light.</p>
+  <p id="loadMsg">Loading…</p>
+  <div id="progress"><div></div></div>
+  <button id="startBtn">Open camera</button>
+  <p style="font-size:12px;opacity:.6;margin-top:14px">Everything runs on this device. No picture leaves your phone or laptop.</p>
+</div></div>
+
+<div id="stage"><canvas id="view"></canvas></div>
+<video id="video" playsinline muted></video>
+<input id="fileIn" type="file" accept="image/*,video/*">
+<div id="flash"></div>
+
+<div id="top" class="bar">
+  <div id="info"><div id="status">…</div><div id="count"></div></div>
+  <div id="rec">● 00:00</div>
+  <button class="round" id="settingsBtn" title="Settings" style="width:42px;height:42px">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+  </button>
+</div>
+
+<div id="panel">
+  <label>Detector</label>
+  <select id="modelSel"></select>
+  <label>Detection confidence: <b id="confVal"></b></label>
+  <input id="conf" type="range" min="0.5" max="0.95" step="0.05">
+  <label>Smoothing between frames: <b id="smoothVal"></b></label>
+  <input id="smooth" type="range" min="0" max="0.9" step="0.1">
+  <label>Simulate haze: <b id="hazeVal"></b></label>
+  <input id="haze" type="range" min="0.3" max="1" step="0.05">
+  <div class="row"><input id="dark" type="checkbox"><span>Simulate low light</span></div>
+  <div class="row"><input id="boxes" type="checkbox"><span>Show boxes and confidence</span></div>
+  <small id="modelInfo"></small>
+  <small>Synthetic haze / low light use the training formulas: I = J·t + A·(1−t) with A = 230; gamma 2.0, gain 0.5, noise 0.02.</small>
+</div>
+
+<div id="bottom" class="bar">
+  <div class="chips" id="views">
+    <button data-v="normal">NORMAL</button>
+    <button data-v="alert" class="on">ALERT</button>
+    <button data-v="mask">MASK</button>
+  </div>
+  <div class="tabs" id="tabs">
+    <button data-c="photo" class="on">PHOTO</button>
+    <button data-c="video">VIDEO</button>
+  </div>
+  <div class="controls">
+    <button class="round" id="uploadBtn" title="Open a photo or video">
+      <img id="thumb" alt="">
+      <svg id="upIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+    </button>
+    <button id="shutter" title="Take picture"><span></span></button>
+    <button class="round" id="flipBtn" title="Switch camera / back to live camera">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 7h-3l-2-3H9L7 7H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1z"/><path d="M9 13a3 3 0 0 0 5.5 1.5M15 12a3 3 0 0 0-5.5-1.5"/><path d="M14.5 14.5V17M9.5 10.5V8"/></svg>
+    </button>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+'use strict';
+const params = new URLSearchParams(location.search);
+// ---------------- settings ----------------
+const ORT_BASE = params.get('ort') || 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
+const MODELS = [   // files next to index.html; options whose file is missing are hidden
+  { file: 'model.onnx',           label: 'Fewer false alarms (recommended)' },
+  { file: 'model_sensitive.onnx', label: 'Sensitive (finds more, more false alarms)' },
+];
+const S = 256, N = S * S, MEAN = [0.485, 0.456, 0.406], STD = [0.229, 0.224, 0.225], MIN_AREA = 0.005;
+const st = { conf: 0.5, smooth: 0.5, haze: 1.0, dark: false, boxes: true, view: 'alert', capture: 'photo',
+             facing: 'environment', source: 'camera', still: null, dirty: true };
+const $ = id => document.getElementById(id);
+const view = $('view'), vctx = view.getContext('2d');
+const video = $('video');
+const mk = (w, h, opt) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d', opt)]; };
+const [small, sctx] = mk(S, S, { willReadFrequently: true });
+const [maskC, mctx] = mk(S, S), [edgeC, ectx] = mk(S, S), [cut, cctx] = mk(1, 1);
+const [work, wctx] = mk(1, 1, { willReadFrequently: true });
+
+let session = null, backend = '', busy = false, modelFile = '', gpuNote = '';
+let prob = new Float32Array(N), probPrev = null, blobs = [], labels = new Int32Array(N);
+const maskImg = mctx.createImageData(S, S), edgeImg = ectx.createImageData(S, S), stack = new Int32Array(N);
+let lastInfer = 0, fpsModel = 0, msModel = 0;
+let stream = null, recorder = null, recChunks = [], recStart = 0, fileURL = null;
+
+function toast(t) { const e = $('toast'); e.textContent = t; e.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => e.classList.remove('show'), 1800); }
+const camoOn = () => st.view !== 'normal';
+
+// ---------------- runtime + model ----------------
+function loadScript(src) {
+  return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.crossOrigin = 'anonymous';
+    s.onload = res; s.onerror = () => rej(new Error('could not load ' + src + ' (no internet?)')); document.head.appendChild(s); });
+}
+async function fetchBytes(url, onp) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`could not download ${url} (${r.status})`);
+  const total = +r.headers.get('content-length') || 0;
+  if (!r.body || !total) return new Uint8Array(await r.arrayBuffer());
+  const rd = r.body.getReader(), parts = []; let got = 0;
+  for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; onp && onp(got / total); }
+  const out = new Uint8Array(got); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out;
+}
+async function exists(url) { try { const r = await fetch(url, { method: 'HEAD' }); return r.ok; } catch { return false; } }
+
+async function loadModel(file) {
+  const bytes = await fetchBytes(file, f => { $('progress').firstChild.style.width = (f * 100).toFixed(0) + '%'; });
+  const tries = [];
+  if (navigator.gpu && !params.has('wasm')) tries.push('webgpu');
+  tries.push('wasm');
+  let lastErr; gpuNote = '';
+  for (const ep of tries) {
+    try {
+      $('loadMsg').textContent = `Starting the detector on the ${ep === 'webgpu' ? 'GPU' : 'CPU'}…`;
+      const s = await ort.InferenceSession.create(bytes, { executionProviders: [ep], graphOptimizationLevel: 'all' });
+      await s.run({ [s.inputNames[0]]: new ort.Tensor('float32', new Float32Array(3 * N), [1, 3, S, S]) });   // warm-up / check
+      if (session) session.release?.();
+      session = s; backend = ep; modelFile = file; break;
+    } catch (e) { lastErr = e; if (ep === 'webgpu') gpuNote = ' (GPU not usable here: ' + String(e.message || e).slice(0, 80) + ')'; console.warn(ep, e); }
+  }
+  if (!session || modelFile !== file) throw lastErr;
+  probPrev = null; st.dirty = true;
+  const th = ort.env.wasm.numThreads;
+  $('modelInfo').textContent = `Detector: EfficientNet-B0 U-Net (${file}, ${(bytes.length / 1e6).toFixed(1)} MB) on the ` +
+    (backend === 'webgpu' ? 'GPU (WebGPU).' : `CPU (WebAssembly, ${th} thread${th > 1 ? 's' : ''}).${gpuNote}`);
+}
+
+// ---------------- degradations (same formulas as training) ----------------
+function degrade(img) {
+  const d = img.data, t = st.haze, A = 230 * (1 - t);
+  let seed = 12345;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  const gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-9)) * Math.cos(6.2831853 * rnd());
+  for (let i = 0; i < d.length; i += 4) for (let c = 0; c < 3; c++) {
+    let v = d[i + c];
+    if (t < 1) v = v * t + A;
+    if (st.dark) { const x = v / 255; v = (x * x * 0.5 + gauss() * 0.02) * 255; }
+    d[i + c] = v < 0 ? 0 : v > 255 ? 255 : v;
+  }
+}
+
+// ---------------- detection ----------------
+function srcEl() { return st.source === 'still' ? st.still : video; }
+function srcSize() { const s = srcEl(); return [s.videoWidth || s.width || 0, s.videoHeight || s.height || 0]; }
+
+async function infer() {
+  busy = true;
+  const t0 = performance.now(), [w, h] = srcSize();
+  sctx.drawImage(srcEl(), 0, 0, w, h, 0, 0, S, S);           // whole frame squeezed to 256x256, as in training
+  const img = sctx.getImageData(0, 0, S, S);
+  if (st.haze < 1 || st.dark) degrade(img);
+  const d = img.data, x = new Float32Array(3 * N);
+  for (let p = 0, i = 0; p < N; p++, i += 4) {
+    x[p] = (d[i] / 255 - MEAN[0]) / STD[0]; x[p + N] = (d[i + 1] / 255 - MEAN[1]) / STD[1]; x[p + 2 * N] = (d[i + 2] / 255 - MEAN[2]) / STD[2];
+  }
+  const out = await session.run({ [session.inputNames[0]]: new ort.Tensor('float32', x, [1, 3, S, S]) });
+  const logit = out[session.outputNames[0]].data, a = st.source === 'still' ? 0 : st.smooth;
+  for (let p = 0; p < N; p++) { const pr = 1 / (1 + Math.exp(-logit[p])); prob[p] = probPrev ? a * probPrev[p] + (1 - a) * pr : pr; }
+  probPrev = prob.slice();
+  findBlobs();
+  msModel = performance.now() - t0;
+  const now = performance.now(); if (lastInfer) fpsModel = 0.8 * fpsModel + 0.2 * (1000 / (now - lastInfer)); lastInfer = now;
+  busy = false;
+}
+
+function findBlobs() {           // connected components on the 256x256 mask (8-connectivity)
+  labels.fill(0); blobs = []; let lab = 0;
+  for (let p0 = 0; p0 < N; p0++) {
+    if (labels[p0] || prob[p0] <= 0.5) continue;
+    lab++; let sp = 0, area = 0, sum = 0, x0 = S, y0 = S, x1 = 0, y1 = 0;
+    stack[sp++] = p0; labels[p0] = lab;
+    while (sp) {
+      const p = stack[--sp], y = (p / S) | 0, xx = p - y * S;
+      area++; sum += prob[p];
+      if (xx < x0) x0 = xx; if (xx > x1) x1 = xx; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const ny = y + dy, nx = xx + dx; if (ny < 0 || nx < 0 || ny >= S || nx >= S) continue;
+        const q = ny * S + nx; if (!labels[q] && prob[q] > 0.5) { labels[q] = lab; stack[sp++] = q; }
+      }
+    }
+    blobs.push({ lab, area, conf: sum / area, x0, y0, x1, y1 });
+  }
+  blobs = blobs.filter(b => b.area >= MIN_AREA * N && b.conf >= st.conf).sort((a, b) => b.conf - a.conf);
+  const keep = new Uint8Array(lab + 1); blobs.forEach(b => keep[b.lab] = 1);
+  const m = maskImg.data, e = edgeImg.data;
+  for (let p = 0; p < N; p++) {
+    const on = keep[labels[p]], soft = Math.max(0, Math.min(1, (prob[p] - 0.4) / 0.2));
+    m[4 * p] = m[4 * p + 1] = m[4 * p + 2] = 255; m[4 * p + 3] = on ? Math.round(255 * soft) : 0;
+    let edge = 0;
+    if (on) { const y = (p / S) | 0, xx = p - y * S;
+      edge = (xx === 0 || y === 0 || xx === S - 1 || y === S - 1 || !keep[labels[p - 1]] || !keep[labels[p + 1]] ||
+              !keep[labels[p - S]] || !keep[labels[p + S]]) ? 1 : 0; }
+    e[4 * p] = 255; e[4 * p + 1] = 59; e[4 * p + 2] = 48; e[4 * p + 3] = edge ? 255 : 0;
+  }
+  mctx.putImageData(maskImg, 0, 0); ectx.putImageData(edgeImg, 0, 0);
+}
+
+// ---------------- drawing ----------------
+function layout() {
+  const [w, h] = srcSize(); if (!w || !h) return false;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2), sc = Math.min(innerWidth / w, innerHeight / h);
+  const cw = Math.round(w * sc), ch = Math.round(h * sc);
+  if (view.width !== Math.round(cw * dpr) || view.height !== Math.round(ch * dpr)) {
+    view.width = Math.round(cw * dpr); view.height = Math.round(ch * dpr); view.style.width = cw + 'px'; view.style.height = ch + 'px';
+  }
+  return true;
+}
+function displaySource() {           // what the user sees: the frame, with simulated haze / low light if switched on
+  const s = srcEl();
+  if (!(st.haze < 1 || st.dark)) return s;
+  const [w, h] = srcSize(), k = Math.min(1, 640 / Math.max(w, h));
+  work.width = Math.round(w * k); work.height = Math.round(h * k);
+  wctx.drawImage(s, 0, 0, work.width, work.height);
+  const im = wctx.getImageData(0, 0, work.width, work.height); degrade(im); wctx.putImageData(im, 0, 0);
+  return work;
+}
+function draw() {
+  requestAnimationFrame(draw);
+  if (!layout()) return;
+  const W = view.width, H = view.height, src = displaySource();
+  const sw = src.videoWidth || src.width, sh = src.videoHeight || src.height;
+  if (session && !busy && camoOn() && (st.source !== 'still' || st.dirty)) {
+    st.dirty = false; infer().catch(e => { busy = false; console.error(e); });
+  }
+  vctx.filter = 'none';
+  if (!camoOn()) vctx.drawImage(src, 0, 0, sw, sh, 0, 0, W, H);
+  else if (st.view === 'mask') { vctx.fillStyle = '#000'; vctx.fillRect(0, 0, W, H); vctx.drawImage(maskC, 0, 0, S, S, 0, 0, W, H); }
+  else {
+    vctx.filter = 'brightness(0.35) saturate(0.6)'; vctx.drawImage(src, 0, 0, sw, sh, 0, 0, W, H); vctx.filter = 'none';
+    if (blobs.length) {
+      if (cut.width !== W || cut.height !== H) { cut.width = W; cut.height = H; }
+      cctx.globalCompositeOperation = 'source-over'; cctx.clearRect(0, 0, W, H); cctx.drawImage(maskC, 0, 0, S, S, 0, 0, W, H);
+      cctx.globalCompositeOperation = 'source-in'; cctx.drawImage(src, 0, 0, sw, sh, 0, 0, W, H); cctx.globalCompositeOperation = 'source-over';
+      vctx.drawImage(cut, 0, 0);
+      for (let k = 0; k < 2; k++) vctx.drawImage(edgeC, 0, 0, S, S, 0, 0, W, H);
+    }
+  }
+  if (camoOn() && st.boxes) drawBoxes(W, H);
+  if (recorder) drawStamp(W, H);
+  updateStatus();
+}
+function drawBoxes(W, H) {
+  const kx = W / S, ky = H / S, fs = Math.max(12, Math.round(Math.min(W, H) / 32));
+  vctx.lineWidth = Math.max(2, Math.round(Math.min(W, H) / 220)); vctx.font = `700 ${fs}px system-ui, sans-serif`;
+  blobs.forEach((b, i) => {
+    const x = b.x0 * kx, y = b.y0 * ky, w = (b.x1 - b.x0 + 1) * kx, h = (b.y1 - b.y0 + 1) * ky;
+    const col = st.view === 'mask' ? '#ffd60a' : '#ff3b30', label = `${i + 1}: ${(b.conf * 100).toFixed(0)}%`;
+    vctx.strokeStyle = col; vctx.strokeRect(x, y, w, h);
+    const tw = vctx.measureText(label).width + 10, th = fs + 6, ly = y - th < 0 ? y : y - th;
+    vctx.fillStyle = col; vctx.fillRect(x, ly, tw, th);
+    vctx.fillStyle = st.view === 'mask' ? '#000' : '#fff'; vctx.fillText(label, x + 5, ly + th - 6);
+  });
+}
+function drawStamp(W, H) {       // small caption burned into recorded videos
+  const fs = Math.max(11, Math.round(Math.min(W, H) / 45));
+  vctx.font = `600 ${fs}px system-ui, sans-serif`; vctx.fillStyle = 'rgba(0,0,0,.55)';
+  const t = `CamoCam · ${st.view.toUpperCase()} · ${blobs.length} object(s) · ${new Date().toLocaleTimeString()}`;
+  vctx.fillRect(0, H - fs - 12, vctx.measureText(t).width + 16, fs + 12); vctx.fillStyle = '#fff'; vctx.fillText(t, 8, H - 9);
+}
+function updateStatus() {
+  const now = performance.now(); if (updateStatus.t && now - updateStatus.t < 300) return; updateStatus.t = now;
+  const be = backend === 'webgpu' ? 'GPU' : 'CPU', sim = (st.haze < 1 ? ` · haze t=${st.haze.toFixed(2)}` : '') + (st.dark ? ' · low light' : '');
+  const src = st.source === 'camera' ? 'Camera' : st.source === 'file' ? 'Video file' : 'Photo';
+  $('status').textContent = !camoOn() ? `${src} · detection off${sim}` :
+    st.source === 'still' ? `Photo · detector ${msModel.toFixed(0)} ms (${be})${sim}` :
+    `${src} · ${fpsModel.toFixed(1)} detections/s · ${msModel.toFixed(0)} ms (${be})${sim}`;
+  $('count').textContent = !camoOn() ? '' : blobs.length ? `${blobs.length} hidden object${blobs.length > 1 ? 's' : ''}` : 'nothing found';
+  if (recorder) { const s = ((now - recStart) / 1000) | 0; $('rec').textContent = `● ${String(s / 60 | 0).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; }
+}
+
+// ---------------- sources: camera, photo file, video file ----------------
+function stopFile() { if (fileURL) { URL.revokeObjectURL(fileURL); fileURL = null; } video.removeAttribute('src'); video.loop = false; }
+async function startCamera() {
+  stopRecording();
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stopFile();
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error('camera needs https (or localhost)');
+  stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+    video: { facingMode: { ideal: st.facing }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+  video.srcObject = stream; await video.play();
+  st.source = 'camera'; st.still = null; probPrev = null;
+}
+$('fileIn').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  stopRecording();
+  if (f.type.startsWith('video/')) {
+    if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+    stopFile(); video.srcObject = null; fileURL = URL.createObjectURL(f); video.src = fileURL; video.loop = true;
+    await video.play(); st.source = 'file'; st.still = null; probPrev = null; toast('Playing video file: tap ⟲ for the live camera');
+  } else {
+    const im = new Image(), url = URL.createObjectURL(f);
+    im.onload = () => {
+      const k = Math.min(1, 1600 / Math.max(im.width, im.height)), [c, g] = mk(Math.round(im.width * k), Math.round(im.height * k));
+      g.drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      st.still = c; st.source = 'still'; st.dirty = true; probPrev = null;
+      if (!camoOn()) setView('alert');
+      toast('Photo loaded: tap ⟲ for the live camera');
+    };
+    im.src = url;
+  }
+});
+
+// ---------------- capture: photo and video ----------------
+function stamp() { return new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-'); }
+function save(blob, name) {
+  const a = document.createElement('a'), u = URL.createObjectURL(blob); a.href = u; a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(u), 4000);
+}
+function takePhoto() {
+  $('flash').style.opacity = 0.8; setTimeout(() => $('flash').style.opacity = 0, 120);
+  view.toBlob(b => { save(b, `camocam_${st.view}_${stamp()}.png`); $('thumb').src = URL.createObjectURL(b);
+    $('thumb').style.display = 'block'; $('upIcon').style.display = 'none'; toast('Photo saved'); }, 'image/png');
+}
+function startRecording() {
+  if (!view.captureStream || !window.MediaRecorder) { toast('Video recording is not supported in this browser'); return; }
+  const types = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
+  const type = types.find(t => MediaRecorder.isTypeSupported(t)) || '';
+  recChunks = [];
+  recorder = new MediaRecorder(view.captureStream(30), type ? { mimeType: type, videoBitsPerSecond: 4e6 } : undefined);
+  recorder.ondataavailable = e => e.data.size && recChunks.push(e.data);
+  recorder.onstop = () => { const t = recorder?.mimeType || type || 'video/webm';
+    save(new Blob(recChunks, { type: t }), `camocam_${st.view}_${stamp()}.${t.includes('mp4') ? 'mp4' : 'webm'}`); toast('Video saved'); recorder = null; };
+  recorder.start(500); recStart = performance.now();
+  $('shutter').classList.add('recording'); $('rec').style.display = 'block';
+}
+function stopRecording() {
+  if (!recorder) return;
+  const r = recorder; r.stop(); $('shutter').classList.remove('recording'); $('rec').style.display = 'none';
+}
+$('shutter').onclick = () => {
+  if (st.capture === 'photo') return takePhoto();
+  if (st.source === 'still') { toast('Video needs the live camera or a video file'); return; }
+  recorder ? stopRecording() : startRecording();
+};
+
+// ---------------- UI wiring ----------------
+function setView(v) { st.view = v; probPrev = null; st.dirty = true; [...$('views').children].forEach(b => b.classList.toggle('on', b.dataset.v === v)); }
+$('views').onclick = e => { if (e.target.dataset.v) setView(e.target.dataset.v); };
+$('tabs').onclick = e => { const c = e.target.dataset.c; if (!c || recorder) return; st.capture = c;
+  [...$('tabs').children].forEach(b => b.classList.toggle('on', b.dataset.c === c)); $('shutter').classList.toggle('video', c === 'video'); };
+$('uploadBtn').onclick = () => $('fileIn').click();
+$('flipBtn').onclick = () => {
+  if (st.source === 'camera') st.facing = st.facing === 'environment' ? 'user' : 'environment';
+  startCamera().catch(err => toast('Camera: ' + err.message));
+};
+$('settingsBtn').onclick = () => $('panel').classList.toggle('show');
+function bindRange(id, key, fmt) {
+  const el = $(id), out = $(id + 'Val'); el.value = st[key];
+  const upd = () => { st[key] = +el.value; out.textContent = fmt(st[key]); st.dirty = true; probPrev = null; };
+  el.oninput = upd; upd();
+}
+bindRange('conf', 'conf', v => (v * 100).toFixed(0) + '%');
+bindRange('smooth', 'smooth', v => v === 0 ? 'off' : v.toFixed(1));
+bindRange('haze', 'haze', v => v >= 1 ? 'none' : `t = ${v.toFixed(2)}`);
+$('dark').onchange = e => { st.dark = e.target.checked; st.dirty = true; probPrev = null; };
+$('boxes').checked = st.boxes; $('boxes').onchange = e => { st.boxes = e.target.checked; };
+$('modelSel').onchange = async e => {
+  const f = e.target.value; toast('Loading detector…');
+  try { await loadModel(f); toast('Detector switched'); } catch (err) { toast('Could not load ' + f); console.error(err); }
+};
+
+// ---------------- start ----------------
+(async () => {
+  try {
+    $('loadMsg').textContent = 'Loading the detector runtime…';
+    await loadScript(ORT_BASE + 'ort.all.min.js');
+    ort.env.wasm.wasmPaths = ORT_BASE;
+    ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+    const avail = [];
+    for (const m of MODELS) if (await exists(m.file)) avail.push(m);
+    if (!avail.length) throw new Error('no model file found next to index.html');
+    avail.forEach(m => { const o = document.createElement('option'); o.value = m.file; o.textContent = m.label; $('modelSel').appendChild(o); });
+    $('loadMsg').textContent = 'Loading the detector…';
+    await loadModel(avail[0].file);
+    $('loadMsg').textContent = 'Ready.';
+    $('startBtn').style.display = 'inline-block';
+    $('startBtn').onclick = async () => {
+      try { await startCamera(); }
+      catch (err) {
+        toast('No camera here: tap the picture button to open a photo or video'); console.warn(err);
+        const [c, g] = mk(640, 480); g.fillStyle = '#111'; g.fillRect(0, 0, 640, 480);
+        g.fillStyle = '#aaa'; g.font = '20px system-ui'; g.fillText('No camera: open a photo or video file', 150, 240);
+        st.still = c; st.source = 'still'; setView('normal');
+      }
+      $('loading').style.display = 'none';
+      requestAnimationFrame(draw);
+    };
+  } catch (err) { $('loadMsg').textContent = 'Could not start: ' + err.message; console.error(err); }
+})();
+</script>
+</body>
+</html>
