@@ -176,8 +176,9 @@ const params = new URLSearchParams(location.search);
 // ---------------- settings ----------------
 const ORT_BASE = params.get('ort') || 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 const MODELS = [   // files next to index.html; options whose file is missing are hidden
-  { file: 'model.onnx',           label: 'Fewer false alarms (recommended)' },
-  { file: 'model_sensitive.onnx', label: 'Sensitive (finds more, more false alarms)' },
+  { file: 'model.onnx',           label: 'Balanced (recommended): few alarms on empty scenes' },
+  { file: 'model_hidden.onnx',    label: 'Hidden objects only: also ignores plainly visible animals' },
+  { file: 'model_sensitive.onnx', label: 'Sensitive: finds the most, most false alarms' },
 ];
 const S = 256, N = S * S, MEAN = [0.485, 0.456, 0.406], STD = [0.229, 0.224, 0.225], MIN_AREA = 0.005;
 const st = { conf: 0.5, smooth: 0.5, haze: 1.0, dark: false, boxes: true, view: 'alert', capture: 'photo',
